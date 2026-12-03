@@ -1,4 +1,4 @@
-import React from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   Button,
@@ -15,13 +15,16 @@ import {
   Space,
   Typography,
 } from "antd";
-
+import axios from "axios";
 import { PlusOutlined, DeleteOutlined } from "@ant-design/icons";
 
 import dayjs from "dayjs";
 
 const { Title, Text } = Typography;
-
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
+const LOOKUP_ENDPOINT = `${API_BASE_URL}/Lookup`;
+const PRICE_ENDPOINT = `${API_BASE_URL}/ArticleServicePrice`;
+const ORDER_ENDPOINT = new URL("/Order", API_BASE_URL).toString();
 /*
 |--------------------------------------------------------------------------
 | Lookup Options
@@ -30,35 +33,6 @@ const { Title, Text } = Typography;
 | Later, replace them with data retrieved from your ASP.NET Core API.
 |--------------------------------------------------------------------------
 */
-
-const garmentTypeOptions = [
-  { value: "gents", label: "Gents" },
-  { value: "ladies", label: "Ladies" },
-  { value: "kids", label: "Kids" },
-  { value: "household", label: "Household" },
-];
-
-const articleOptions = [
-  { value: "shirt", label: "Shirt" },
-  { value: "trouser", label: "Trouser" },
-  { value: "suit", label: "Suit" },
-  { value: "shalwar-kameez", label: "Shalwar Kameez" },
-  { value: "coat", label: "Coat" },
-  { value: "jacket", label: "Jacket" },
-  { value: "dress", label: "Dress" },
-  { value: "dupatta", label: "Dupatta" },
-  { value: "shawl", label: "Shawl" },
-  { value: "blanket", label: "Blanket" },
-  { value: "bed-sheet", label: "Bed Sheet" },
-];
-
-const cleaningServiceOptions = [
-  { value: "dry-clean", label: "Dry Clean" },
-  { value: "wash-iron", label: "Wash & Iron" },
-  { value: "wash-only", label: "Wash Only" },
-  { value: "iron-only", label: "Iron Only" },
-  { value: "steam-press", label: "Steam Press" },
-];
 
 const unitOptions = [
   { value: "piece", label: "Piece" },
@@ -85,7 +59,12 @@ const calculateItemAmount = (item) => {
   return quantity * unitPrice;
 };
 
+// const calculateSubtotal = (items = []) => {
+//   return items.reduce((total, item) => total + calculateItemAmount(item), 0);
+// };
+
 const calculateSubtotal = (items = []) => {
+  if (!Array.isArray(items)) return 0;
   return items.reduce((total, item) => total + calculateItemAmount(item), 0);
 };
 
@@ -97,6 +76,16 @@ const calculateSubtotal = (items = []) => {
 
 const CreateOrder = () => {
   const [form] = Form.useForm();
+  const [categories, setCategories] = useState([]);
+  const [articlesByCategory, setArticlesByCategory] = useState({});
+  const [cleaningService, setCleaningService] = useState([]);
+  const [loadingCategories, setLoadingCategories] = useState(false);
+  const [loadingArticles, setLoadingArticles] = useState({});
+  const [loadingServices, setLoadingServices] = useState(false);
+  const [savingOrder, setSavingOrder] = useState(false);
+
+  const [lockedPrices, setLockedPrices] = useState({});
+  const priceRequestIds = useRef({});
 
   /*
   |--------------------------------------------------------------------------
@@ -134,16 +123,141 @@ const CreateOrder = () => {
           ? "Partially Paid"
           : "Unpaid";
 
+  // Load categories.
+  const loadCategories = useCallback(async () => {
+    setLoadingCategories(true);
+
+    try {
+      const response = await axios.get(`${LOOKUP_ENDPOINT}/type/Category`);
+
+      const data = Array.isArray(response.data) ? response.data : [];
+
+      setCategories(data);
+    } catch (error) {
+      console.error("Error loading categories:", error);
+      message.error("Unable to load categories.");
+    } finally {
+      setLoadingCategories(false);
+    }
+  }, []);
+  //Load Articles for a category
+  const loadArticles = useCallback(async (categoryId) => {
+    if (!categoryId) {
+      return;
+    }
+    setLoadingArticles((previous) => ({ ...previous, [categoryId]: true }));
+    try {
+      const response = await axios.get(
+        `${LOOKUP_ENDPOINT}/category/${categoryId}`,
+      );
+      setArticlesByCategory((previous) => ({
+        ...previous,
+        [categoryId]: Array.isArray(response.data) ? response.data : [],
+      }));
+    } catch (error) {
+      console.error("Error Loading Articles", error);
+      setArticlesByCategory((previous) => ({ ...previous, [categoryId]: [] }));
+      message.error("Unable to Load Articles");
+    } finally {
+      setLoadingArticles((previous) => ({ ...previous, [categoryId]: false }));
+    }
+  }, []);
+  //Loading Services get api
+  const loadServices = useCallback(async () => {
+    setLoadingServices(true);
+    try {
+      const response = await axios.get(`${LOOKUP_ENDPOINT}/type/service`);
+      setCleaningService(Array.isArray(response.data) ? response.data : []);
+    } catch (error) {
+      console.error("Error Loading Services:", error);
+      message.error("Unable to load services");
+    } finally {
+      setLoadingServices(false);
+    }
+  }, []);
+  //-------------------------load price for articleId, and service Id
+  const loadPrice = useCallback(
+    async (articleId, serviceId, fieldName, fieldKey) => {
+      const requestId = (priceRequestIds.current[fieldKey] || 0) + 1;
+      priceRequestIds.current[fieldKey] = requestId;
+
+      if (!articleId || !serviceId) {
+        form.setFieldValue(["orderItems", fieldName, "unitPrice"], undefined);
+
+        setLockedPrices((previous) => ({
+          ...previous,
+          [fieldKey]: false,
+        }));
+
+        return;
+      }
+
+      try {
+        const response = await axios.get(
+          `${PRICE_ENDPOINT}/articleId/${articleId}/serviceId/${serviceId}`,
+        );
+
+        const data = response.data;
+
+        const price = Number(data?.price);
+        if (!Number.isFinite(price) || price < 0) {
+          throw new Error("Invalid price response from the API.");
+        }
+        const currentItem = form.getFieldValue(["orderItems", fieldName]);
+        if (
+          priceRequestIds.current[fieldKey] !== requestId ||
+          currentItem?.articleId !== articleId ||
+          currentItem?.serviceId !== serviceId
+        ) {
+          return;
+        }
+        // Update the price for the current garment only.
+        form.setFieldValue(["orderItems", fieldName, "unitPrice"], price);
+        // Lock the current garment's price only.
+        setLockedPrices((previous) => ({
+          ...previous,
+          [fieldKey]: data.isLocked === true,
+        }));
+      } catch (error) {
+        if (priceRequestIds.current[fieldKey] !== requestId) return;
+        const currentItem = form.getFieldValue(["orderItems", fieldName]);
+        if (
+          currentItem?.articleId !== articleId ||
+          currentItem?.serviceId !== serviceId
+        ) {
+          return;
+        }
+        console.error("Error loading article service price:", error);
+
+        form.setFieldValue(["orderItems", fieldName, "unitPrice"], undefined);
+
+        setLockedPrices((previous) => ({
+          ...previous,
+          [fieldKey]: false,
+        }));
+        message.error("Unable to load article and service price.");
+      }
+    },
+    [form],
+  );
+
+  useEffect(() => {
+    const loadLookups = () => {
+      loadCategories();
+      loadServices();
+    };
+
+    queueMicrotask(loadLookups);
+  }, [loadCategories, loadServices]);
   /*
   |--------------------------------------------------------------------------
   | Save Order
   |--------------------------------------------------------------------------
-  | This function currently prepares the order data.
-  | API integration will be added in the next implementation step.
+  | Prepare the order data and send it to the API.
   |--------------------------------------------------------------------------
   */
 
-  const handleSaveOrder = (values) => {
+  const handleSaveOrder = async (values) => {
     const items = values.orderItems || [];
 
     const calculatedSubtotal = calculateSubtotal(items);
@@ -163,9 +277,9 @@ const CreateOrder = () => {
     */
 
     const preparedItems = items.map((item) => ({
-      garmentType: item.garmentType,
-      article: item.article,
-      cleaningService: item.cleaningService,
+      categoryId: item.categoryId,
+      articleId: item.articleId,
+      serviceId: item.serviceId,
       unit: item.unit,
       quantity: Number(item.quantity),
       unitPrice: Number(item.unitPrice),
@@ -175,13 +289,13 @@ const CreateOrder = () => {
     const orderData = {
       customerName: values.customerName.trim(),
 
-      phoneNumber: values.phoneNumber.trim(),
+      whatsAppNumber: values.phoneNumber.trim(),
 
       orderDate: values.orderDate.format("YYYY-MM-DD"),
 
       deliveryDate: values.deliveryDate.format("YYYY-MM-DD"),
 
-      orderItems: preparedItems,
+      items: preparedItems,
 
       subtotal: calculatedSubtotal,
 
@@ -192,6 +306,7 @@ const CreateOrder = () => {
       paymentMethod: values.paymentMethod,
 
       advancePayment: calculatedAdvancePayment,
+      branchId: 3,
 
       balanceDue: Math.max(0, calculatedGrandTotal - calculatedAdvancePayment),
 
@@ -204,12 +319,30 @@ const CreateOrder = () => {
               ? "Partially Paid"
               : "Unpaid",
 
-      notes: values.notes?.trim() || "",
+      specialNotes: values.notes?.trim() || "",
     };
 
-    console.log("Prepared Order Data:", orderData);
+    setSavingOrder(true);
 
-    message.success("Order data prepared successfully!");
+    try {
+      await axios.post(ORDER_ENDPOINT, orderData);
+      message.success("Order created successfully.");
+      form.resetFields();
+    } catch (error) {
+      console.error("Error creating order:", error);
+
+      const errorMessage = axios.isAxiosError(error)
+        ? error.response?.status === 404
+          ? "Order API endpoint was not found. Verify the backend POST route."
+          : error.response?.data?.message ||
+            error.response?.data?.title ||
+            "Unable to create order. Please try again."
+        : "Unable to create order. Please try again.";
+
+      message.error(errorMessage);
+    } finally {
+      setSavingOrder(false);
+    }
   };
 
   return (
@@ -462,19 +595,36 @@ const CreateOrder = () => {
                       <Col xs={24} sm={12} lg={4}>
                         <Form.Item
                           label="Type"
-                          name={[field.name, "garmentType"]}
+                          name={[field.name, "categoryId"]}
                           rules={[
                             {
                               required: true,
-                              message: "Please select a garment type.",
+                              message: "Please select a Category type.",
                             },
                           ]}
                           hasFeedback
                         >
                           <Select
                             size="large"
+                            loading={loadingCategories}
                             placeholder="Select type"
-                            options={garmentTypeOptions}
+                            options={categories.map((item) => ({
+                              value: item.id,
+                              label: item.name,
+                            }))}
+                            onChange={(categoryId) => {
+                              form.setFieldValue(
+                                ["orderItems", field.name, "articleId"],
+                                undefined,
+                              );
+                              loadPrice(
+                                undefined,
+                                undefined,
+                                field.name,
+                                field.key,
+                              );
+                              loadArticles(categoryId);
+                            }}
                           />
                         </Form.Item>
                       </Col>
@@ -484,7 +634,7 @@ const CreateOrder = () => {
                       <Col xs={24} sm={12} lg={4}>
                         <Form.Item
                           label="Article"
-                          name={[field.name, "article"]}
+                          name={[field.name, "articleId"]}
                           rules={[
                             {
                               required: true,
@@ -496,9 +646,41 @@ const CreateOrder = () => {
                           <Select
                             size="large"
                             placeholder="Select article"
-                            options={articleOptions}
-                            showSearch
+                            loading={
+                              loadingArticles[
+                                form.getFieldValue([
+                                  "orderItems",
+                                  field.name,
+                                  "categoryId",
+                                ])
+                              ] ?? false
+                            }
+                            options={(
+                              articlesByCategory[
+                                form.getFieldValue([
+                                  "orderItems",
+                                  field.name,
+                                  "categoryId",
+                                ])
+                              ] || []
+                            ).map((item) => ({
+                              value: item.id,
+                              label: item.name,
+                            }))}
                             optionFilterProp="label"
+                            onChange={(articleId) => {
+                              const serviceId = form.getFieldValue([
+                                "orderItems",
+                                field.name,
+                                "serviceId",
+                              ]);
+                              loadPrice(
+                                articleId,
+                                serviceId,
+                                field.name,
+                                field.key,
+                              );
+                            }}
                           />
                         </Form.Item>
                       </Col>
@@ -507,8 +689,8 @@ const CreateOrder = () => {
 
                       <Col xs={24} sm={12} lg={4}>
                         <Form.Item
-                          label="Cleaning Service"
-                          name={[field.name, "cleaningService"]}
+                          label="Service"
+                          name={[field.name, "serviceId"]}
                           rules={[
                             {
                               required: true,
@@ -519,8 +701,26 @@ const CreateOrder = () => {
                         >
                           <Select
                             size="large"
+                            onChange={(serviceId) => {
+                              const articleId = form.getFieldValue([
+                                "orderItems",
+                                field.name,
+                                "articleId",
+                              ]);
+
+                              loadPrice(
+                                articleId,
+                                serviceId,
+                                field.name,
+                                field.key,
+                              );
+                            }}
+                            loading={loadingServices}
                             placeholder="Select service"
-                            options={cleaningServiceOptions}
+                            options={cleaningService.map((item) => ({
+                              value: item.id,
+                              label: item.name,
+                            }))}
                           />
                         </Form.Item>
                       </Col>
@@ -613,6 +813,19 @@ const CreateOrder = () => {
                             max={10000000}
                             precision={2}
                             style={{ width: "100%" }}
+                            disabled={
+                              !form.getFieldValue([
+                                "orderItems",
+                                field.name,
+                                "articleId",
+                              ]) ||
+                              !form.getFieldValue([
+                                "orderItems",
+                                field.name,
+                                "serviceId",
+                              ]) ||
+                              (lockedPrices[field.key] ?? false)
+                            }
                             placeholder="Price"
                           />
                         </Form.Item>
@@ -963,7 +1176,12 @@ const CreateOrder = () => {
             <Button size="large">Reset Form</Button>
           </Popconfirm>
 
-          <Button type="primary" htmlType="submit" size="large">
+          <Button
+            type="primary"
+            htmlType="submit"
+            size="large"
+            loading={savingOrder}
+          >
             Save Order
           </Button>
         </Space>

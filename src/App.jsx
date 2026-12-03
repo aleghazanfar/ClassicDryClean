@@ -5,7 +5,9 @@ import AppLayout from "./layouts/AppLayout";
 import Dashboard from "./pages/Dashboard";
 import LandingPage from "./pages/LandingPage";
 import CreateOrder from "./pages/Orders/CreateOrder";
-import practice from "./practice";
+import LookupSetting from "./pages/Lookups/LookupSetting";
+import ListOrders from "./pages/Orders/ListOrders";
+import PrintInvoice from "./pages/Orders/PrintInvoice";
 
 function App() {
   return (
@@ -21,6 +23,10 @@ function App() {
         >
           <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/createOrder" element={<CreateOrder />} />
+          <Route path="/listOrder" element={<ListOrders />} />
+          <Route path="/printInvoice" element={<PrintInvoice />} />
+
+          <Route path="/lookup" element={<LookupSetting />} />
         </Route>
       </Routes>
     </BrowserRouter>

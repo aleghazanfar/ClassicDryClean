@@ -24,7 +24,7 @@ const menuItems = [
     label: "New Order",
   },
   {
-    key: "/orders",
+    key: "/listOrder",
     icon: <UnorderedListOutlined />,
     label: "All Orders",
   },
@@ -44,9 +44,9 @@ const menuItems = [
     label: "Reports",
   },
   {
-    key: "/settings",
+    key: "/lookup",
     icon: <SettingOutlined />,
-    label: "Settings",
+    label: "Lookups",
   },
 ];
 

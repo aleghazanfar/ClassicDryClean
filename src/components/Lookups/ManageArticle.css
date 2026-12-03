@@ -1,0 +1,40 @@
+.manage-article {
+  display: grid;
+  gap: 20px;
+}
+
+.manage-article-heading h4 {
+  margin: 0 0 4px !important;
+}
+
+.manage-article-card {
+  border-radius: 10px;
+  border-color: #e5e7eb;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.03);
+}
+
+.manage-article-form {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(180px, 1fr) auto;
+  align-items: end;
+  gap: 16px;
+}
+
+.manage-article-form .ant-form-item {
+  margin-bottom: 0;
+}
+
+.manage-article-submit .ant-form-item-control-input-content {
+  display: flex;
+}
+
+@media (max-width: 640px) {
+  .manage-article-form {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+
+  .manage-article-submit {
+    margin-top: 8px;
+  }
+}
